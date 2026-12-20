@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { BatteryCard, EnergyChart, ENERGY_CHART, PowerStat, RingGauge, useTween } from '@paddock/ui'
 import { batteryLevel, chartPaths, livePower, numericState, sumKwh } from '@paddock/core'
 import { config } from '../config'
@@ -8,6 +8,9 @@ import { refreshEnergy, useEnergy } from '../stores/energy.store'
 import { useEntity } from '../stores/hass.store'
 import { RateWidget } from '../widgets/RateWidget'
 import styles from './EnergyPage.module.css'
+
+/** Colours of the consumer lines (the blue and the yellow are the consumption and the production). */
+const EXTRA_COLOURS = ['var(--pd-coral)', 'var(--pd-green)', 'var(--pd-text-2)']
 
 export function EnergyPage() {
   const cfg = config.energy!
@@ -30,16 +33,30 @@ export function EnergyPage() {
   const autonomySensor = numericState(useEntity(cfg.autonomy)) ?? 0
   const selfSensor = numericState(useEntity(cfg.selfConsumption)) ?? 0
   const battery = numericState(useEntity(cfg.battery)) ?? 0
-  const chart = chartPaths(day, now, ENERGY_CHART.width, ENERGY_CHART.height)
+  // lines turned off from the legend (kept while the page is open)
+  const [hidden, setHidden] = useState<string[]>([])
+  const toggle = (id: string) => setHidden((h) => (h.includes(id) ? h.filter((x) => x !== id) : [...h, id]))
+  const chart = chartPaths(day, now, ENERGY_CHART.width, ENERGY_CHART.height, new Set(hidden))
+  // the consumers of paddock.yaml, each with a colour of the design: three at most
+  const extras = (cfg.consumers ?? []).slice(0, EXTRA_COLOURS.length).map((c, i) => ({
+    id: c.entity,
+    label: c.name,
+    color: EXTRA_COLOURS[i],
+    path: chart.consumers.find((x) => x.entity === c.entity)?.path ?? '',
+  }))
   // what a finger on the chart reads: the half hour and its two values
   const clock = (minutes: number) => formatTime(new Date(2000, 0, 1, 0, minutes))
-  const points = chart.points.map((point) => ({
+  const points = chart.points.map((point, i) => ({
     x: point.x,
     yProduction: point.yProduction,
     yConsumption: point.yConsumption,
     time: `${clock(point.minutes)} – ${clock(point.minutes + 30)}`,
     production: `${decimal(point.production)} kW`,
     consumption: `${decimal(point.consumption)} kW`,
+    extras: extras.map((x) => {
+      const line = chart.consumers.find((c) => c.entity === x.id)
+      return { y: line?.y[i] ?? 0, text: `${decimal(line?.kw[i] ?? 0)} kW` }
+    }),
   }))
 
   // Values count up from 0 when the tab opens
@@ -106,6 +123,9 @@ export function EnergyPage() {
         area={chart.area}
         consumption={chart.consumption}
         now={chart.now}
+        extras={extras}
+        hidden={hidden}
+        onToggle={toggle}
         hours={['0 h', '6 h', '12 h', '18 h', '24 h']}
         points={day ? points : undefined}
       />
